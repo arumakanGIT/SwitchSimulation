@@ -12,3 +12,8 @@ include(CPack)
 
 add_subdirectory(libs/logger)
 target_link_libraries(SwitchSimulation PRIVATE logger)
+
+target_include_directories(SwitchSimulation PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/libs/logger
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
