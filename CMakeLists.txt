@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.10.0)
 project(SwitchSimulation VERSION 0.1.0 LANGUAGES C CXX)
 
-add_executable(SwitchSimulation src/main.cpp)
+add_executable(SwitchSimulation src/main.cpp
+    include/Frame.h
+    include/Port.h
+    src/Port.cpp)
 
 include(CTest)
 enable_testing()

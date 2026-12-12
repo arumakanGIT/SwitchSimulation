@@ -1,6 +1,6 @@
 #include "Logger.hpp"
 
-void init_Logger() {
+void initLogger() {
   auto &logger = logging::Logger::instance();
   logger.init(logging::LogLevel::DEBUG);
 
@@ -12,7 +12,7 @@ void init_Logger() {
 }
 
 int main(int argc, char *argv[]) {
-  init_Logger();
+  initLogger();
 
   LOG_PRINT("Hello, World!");
 
