@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fcntl.h>
+#include <future>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -36,6 +37,7 @@ void Switch::addVlan(uint16_t vlanId) {
     // INVALID
     return;
   }
+  std::lock_guard<std::mutex> lock(tableMtx);
   activeVlans.insert(vlanId);
 }
 
@@ -43,23 +45,32 @@ void Switch::removeVlan(uint16_t vlanId) {
   if (vlanId == 1) {
     return;
   }
-  if (activeVlans.find(vlanId) != activeVlans.end()) {
-    activeVlans.erase(vlanId);
+  bool removed = false;
+  {
+    std::lock_guard<std::mutex> lock(tableMtx);
+    if (activeVlans.find(vlanId) != activeVlans.end()) {
+      activeVlans.erase(vlanId);
+      removed = true;
+    }
+  }
+  if (removed) {
     flushMacTable(vlanId);
   }
 }
 
 bool Switch::hasVlan(uint16_t vlanId) const {
+  std::lock_guard<std::mutex> lock(tableMtx);
   return activeVlans.find(vlanId) != activeVlans.end();
 }
 
 // MAC
 
 void Switch::ageMacTable(uint64_t nowNs) {
+  std::lock_guard<std::mutex> lock(tableMtx);
   for (auto it = macTable.begin(); it != macTable.end();) {
     if (!it->second.isStatic &&
         nowNs - it->second.lastSeenNs >= macAgingTimeNs) {
-      macTable.erase(it->first);
+      it = macTable.erase(it);
       LOG_PRINT("Delete MacEntry");
     } else {
       it++;
@@ -68,10 +79,11 @@ void Switch::ageMacTable(uint64_t nowNs) {
 }
 
 void Switch::flushMacTable(std::optional<uint16_t> vlanId) {
-  printf("before flush MAc Table");
+  std::lock_guard<std::mutex> lock(tableMtx);
+  printf("before flush MAc Table\n");
 
   if (vlanId == std::nullopt) {
-    printf("flush whole mac table");
+    printf("flush whole mac table\n");
     for (auto item = macTable.begin(); item != macTable.end();) {
       if (!item->second.isStatic) {
         item = macTable.erase(item);
@@ -80,7 +92,7 @@ void Switch::flushMacTable(std::optional<uint16_t> vlanId) {
       }
     }
   } else {
-    printf("flush specefic VLAN");
+    printf("flush specefic VLAN\n");
 
     for (auto item = macTable.begin(); item != macTable.end();) {
       if (item->first.first == vlanId && !item->second.isStatic) {
@@ -106,6 +118,7 @@ void Switch::addMirrorSession(uint16_t monitorPort, uint16_t sourcePort,
     throw std::logic_error(" monitor Port is equal to source port ");
   }
 
+  std::lock_guard<std::mutex> lock(mirrorMtx);
   for (auto item = mirrorSessions.begin(); item != mirrorSessions.end();
        item++) {
     if (item->monitorPort == monitorPort && item->sourcePort == sourcePort) {
@@ -118,6 +131,7 @@ void Switch::addMirrorSession(uint16_t monitorPort, uint16_t sourcePort,
 }
 
 void Switch::clearMirrorSession(uint16_t monitorPort) {
+  std::lock_guard<std::mutex> lock(mirrorMtx);
   mirrorSessions.erase(std::remove_if(mirrorSessions.begin(),
                                       mirrorSessions.end(),
                                       [monitorPort](const MirrorSession &s) {
@@ -128,6 +142,7 @@ void Switch::clearMirrorSession(uint16_t monitorPort) {
 
 void Switch::replicateMirror(uint16_t portId, const ethFrame_t &frame,
                              MirrorDirection dir) {
+  std::lock_guard<std::mutex> lock(mirrorMtx);
   for (const auto &item : mirrorSessions) {
     if (item.sourcePort == portId &&
         (item.direction == MirrorDirection::BOTH || item.direction == dir)) {
@@ -206,24 +221,31 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
   }
 
   if ((frame.src.bytes[0] & 0x01) == 0) {
-    auto key = std::make_pair(vlan, frame.src);
-    auto it = macTable.find(key);
-    if (it != macTable.end()) {
-      printf("switch::receiveFrame()::%lu, while learning mac address, the mac "
-             "address already exists in mac Table \n",
-             nowNs);
-      if (it->second.portId != inPortId && !it->second.isStatic) {
-        printf("switch::receiveFrame()::%lu, MAC Move. (mac address already "
-               "exists but port was changed\n",
+    bool learnedNew = false;
+    {
+      std::lock_guard<std::mutex> lock(tableMtx);
+      auto key = std::make_pair(vlan, frame.src);
+      auto it = macTable.find(key);
+      if (it != macTable.end()) {
+        printf("switch::receiveFrame()::%lu, while learning mac address, the mac "
+               "address already exists in mac Table \n",
                nowNs);
-        it->second.portId = inPortId;
+        if (it->second.portId != inPortId && !it->second.isStatic) {
+          printf("switch::receiveFrame()::%lu, MAC Move. (mac address already "
+                 "exists but port was changed\n",
+                 nowNs);
+          it->second.portId = inPortId;
+        }
+        it->second.lastSeenNs = nowNs;
+      } else {
+        macTable[key] = MacEntry{inPortId, nowNs, false};
+        printf("switch::receiveFrame()::%lu, learning mac entery from received "
+               "frame\n",
+               nowNs);
+        learnedNew = true;
       }
-      it->second.lastSeenNs = nowNs;
-    } else {
-      macTable[key] = MacEntry{inPortId, nowNs, false};
-      printf("switch::receiveFrame()::%lu, learning mac entery from received "
-             "frame\n",
-             nowNs);
+    }
+    if (learnedNew) {
       printMacTable();
     }
   }
@@ -236,32 +258,56 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     return;
   }
 
-  // Broadcast to all
+  // Broadcast to all (parallelized via ThreadPool)
   if (frame.isBroadcast() || (frame.dst.bytes[0] & 0x01) != 0) {
     printf("switch::receiveFrame()::%lu, frame dst was broadcast\n", nowNs);
+    std::vector<std::future<void>> tasks;
     for (const auto &port : ports) {
-      if (port.getId() != inPortId) {
-        egressProcess(port.getId(), frame, vlan);
+      uint16_t pid = port.getId();
+      if (pid != inPortId) {
+        tasks.push_back(txPool.enqueue([this, pid, frame, vlan]() {
+          egressProcess(pid, frame, vlan);
+        }));
       }
     }
+    for (auto &t : tasks) {
+      t.get();
+    }
   } else {
+    std::optional<uint16_t> targetPortOpt = std::nullopt;
+    {
+      std::lock_guard<std::mutex> lock(tableMtx);
+      auto it = macTable.find(std::make_pair(vlan, frame.dst));
+      if (it != macTable.end()) {
+        targetPortOpt = it->second.portId;
+      }
+    }
 
-    auto it = macTable.find(std::make_pair(vlan, frame.dst));
-    if (it != macTable.end()) {
+    if (targetPortOpt.has_value()) {
       printf("switch::receiveFrame()::%lu, switch know the dst port\n", nowNs);
-      uint16_t targetPort = it->second.portId;
+      uint16_t targetPort = targetPortOpt.value();
       if (targetPort == inPortId) {
         return;
       }
-      egressProcess(targetPort, frame, vlan);
+      auto f = txPool.enqueue([this, targetPort, frame, vlan]() {
+        egressProcess(targetPort, frame, vlan);
+      });
+      f.get();
     } else {
       printf("switch::receiveFrame()::%lu, switch don't know where is dst "
              "port, so switch will broadcasr frame to all port \n",
              nowNs);
+      std::vector<std::future<void>> tasks;
       for (const auto &port : ports) {
-        if (port.getId() != inPortId) {
-          egressProcess(port.getId(), frame, vlan);
+        uint16_t pid = port.getId();
+        if (pid != inPortId) {
+          tasks.push_back(txPool.enqueue([this, pid, frame, vlan]() {
+            egressProcess(pid, frame, vlan);
+          }));
         }
+      }
+      for (auto &t : tasks) {
+        t.get();
       }
     }
   }
@@ -295,6 +341,7 @@ void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
 }
 
 void Switch::printMacTable() const {
+  std::lock_guard<std::mutex> lock(tableMtx);
   printf("\n================ [%s] MAC Address Table ================\n",
          name.c_str());
   printf("%-6s | %-19s | %-6s | %-8s | %-15s\n", "VLAN", "MAC Address", "Port",

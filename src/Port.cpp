@@ -65,6 +65,7 @@ void Port::configureHYBRID(uint16_t newPvid, const std::set<uint16_t> &tagged,
 }
 
 bool Port::enqueue(ethFrame_t frame) {
+  std::lock_guard<std::mutex> lock(*queueMtx);
   if (!isEnable) {
     state.droppedState++;
     return false;
@@ -84,6 +85,7 @@ bool Port::enqueue(ethFrame_t frame) {
 }
 
 bool Port::hasPendingEgress() const {
+  std::lock_guard<std::mutex> lock(*queueMtx);
   for (const auto &q : queues) {
     if (!q.empty()) {
       return true;
@@ -93,6 +95,7 @@ bool Port::hasPendingEgress() const {
 }
 
 std::optional<ethFrame_t> Port::dequeue() {
+  std::lock_guard<std::mutex> lock(*queueMtx);
   if (!isEnable) {
     return std::nullopt;
   }
@@ -173,6 +176,7 @@ bool Port::checkIngressPolicer(uint64_t nowNs) {
 void Port::setForwardingState(ForwardingState st) { fw_state = st; }
 
 void Port::Disable() {
+  std::lock_guard<std::mutex> lock(*queueMtx);
   isEnable = false;
   for (auto &q : queues) {
     q.clear();

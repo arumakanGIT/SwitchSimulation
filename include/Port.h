@@ -5,6 +5,8 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 
@@ -28,6 +30,8 @@ class Port {
 public:
   Port(uint16_t id, uint16_t pvid, PortMode mode, MACAddress macAddr);
   ~Port() = default;
+  Port(Port &&) noexcept = default;
+  Port &operator=(Port &&) noexcept = default;
 
   bool isVlanAllowed(uint16_t vlanId) const;
   bool tagOnEgress(uint16_t vlanId) const;
@@ -94,6 +98,7 @@ private:
   uint8_t bitmask = 0xC0;
 
   std::array<std::deque<ethFrame_t>, 8> queues;
+  mutable std::unique_ptr<std::mutex> queueMtx = std::make_unique<std::mutex>();
 
   uint64_t ingressRateLimitPps = 0;
   double policerTokens = 0.0;

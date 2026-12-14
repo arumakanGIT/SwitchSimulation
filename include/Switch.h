@@ -2,10 +2,12 @@
 #define SWITCH_H
 
 #include "Port.h"
+#include "ThreadPool.h"
 #include "Types.h"
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -84,6 +86,10 @@ private:
 
   std::vector<MirrorSession> mirrorSessions;
   std::unordered_map<ControlProtocol, ControlHandler> controlHandlers;
+
+  mutable std::mutex tableMtx;
+  mutable std::mutex mirrorMtx;
+  ThreadPool txPool{4};
 };
 
 #endif // SWITCH_H
