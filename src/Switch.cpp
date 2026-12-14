@@ -147,10 +147,14 @@ void Switch::registerControlHandler(ControlProtocol proto,
 }
 
 void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
+  printf("switch::receiveFrame()::%lu data = %s\n", nowNs,
+         frame.payload.c_str());
 
   Port &inPort = getPort(inPortId);
 
   if (!inPort.isUp()) {
+    printf("switch::receiveFrame()::%lu Port was Down and frame dropped\n",
+           nowNs);
     return;
   }
 
@@ -161,10 +165,14 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
   replicateMirror(inPortId, frame, MirrorDirection::RX);
 
   if (!inPort.checkIngressPolicer(nowNs)) {
+    printf("switch::receiveFrame()::%lu, speed limited. (chechIngressPolicer) "
+           "and frame dropped\n",
+           nowNs);
     return;
   }
 
   if (frame.controlProtocol != ControlProtocol::NONE) {
+    printf("switch::receiveFrame()::%lu, control frame.\n", nowNs);
     auto it = controlHandlers.find(frame.controlProtocol);
     if (it != controlHandlers.end()) {
       it->second(inPortId, frame);
@@ -172,16 +180,28 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     return;
   }
 
+  printf("switch::receiveFrame()::%lu, Normal Frame (ControlProtocol::NONE) \n",
+         nowNs);
+
   if (inPort.getForwardingState() == ForwardingState::BLOCKING) {
     inPort.counters().droppedState++;
+
+    printf("switch::receiveFrame()::%lu, ForwardingState of Port was BLOCKING. "
+           "frame dropped \n",
+           nowNs);
     return;
   }
 
   uint16_t vlan =
       frame.vlan_id.has_value() ? frame.vlan_id.value() : inPort.getPVID();
 
+  printf("switch::receiveFrame()::%lu, vlan = %d \n", nowNs, vlan);
+
   if (!hasVlan(vlan) || !inPort.isVlanAllowed(vlan)) {
     inPort.counters().droppedVlan++;
+
+    printf("switch::receiveFrame()::%lu, isVlanAllowed(%d) = %s \n", nowNs,
+           vlan, inPort.isVlanAllowed(vlan) ? "true" : "false");
     return;
   }
 
@@ -189,36 +209,55 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     auto key = std::make_pair(vlan, frame.src);
     auto it = macTable.find(key);
     if (it != macTable.end()) {
+      printf("switch::receiveFrame()::%lu, while learning mac address, the mac "
+             "address already exists in mac Table \n",
+             nowNs);
       if (it->second.portId != inPortId && !it->second.isStatic) {
-        LOG_PRINT("MAC Move");
+        printf("switch::receiveFrame()::%lu, MAC Move. (mac address already "
+               "exists but port was changed\n",
+               nowNs);
         it->second.portId = inPortId;
       }
       it->second.lastSeenNs = nowNs;
     } else {
       macTable[key] = MacEntry{inPortId, nowNs, false};
+      printf("switch::receiveFrame()::%lu, learning mac entery from received "
+             "frame\n",
+             nowNs);
+      printMacTable();
     }
   }
 
   if (inPort.getForwardingState() == ForwardingState::LEARNING) {
+
+    printf("switch::receiveFrame()::%lu, ForwadingState is LEARNING. so we "
+           "just learn the mac address and don't forward it\n",
+           nowNs);
     return;
   }
 
   // Broadcast to all
   if (frame.isBroadcast() || (frame.dst.bytes[0] & 0x01) != 0) {
+    printf("switch::receiveFrame()::%lu, frame dst was broadcast\n", nowNs);
     for (const auto &port : ports) {
       if (port.getId() != inPortId) {
         egressProcess(port.getId(), frame, vlan);
       }
     }
   } else {
+
     auto it = macTable.find(std::make_pair(vlan, frame.dst));
     if (it != macTable.end()) {
+      printf("switch::receiveFrame()::%lu, switch know the dst port\n", nowNs);
       uint16_t targetPort = it->second.portId;
       if (targetPort == inPortId) {
         return;
       }
       egressProcess(targetPort, frame, vlan);
     } else {
+      printf("switch::receiveFrame()::%lu, switch don't know where is dst "
+             "port, so switch will broadcasr frame to all port \n",
+             nowNs);
       for (const auto &port : ports) {
         if (port.getId() != inPortId) {
           egressProcess(port.getId(), frame, vlan);
@@ -239,6 +278,8 @@ void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
   }
 
   if (!outPort.isVlanAllowed(vlan)) {
+
+    printf("switch::receiveFrame()::, vlan not allowed. frame dropped \n");
     return;
   }
 
@@ -251,4 +292,24 @@ void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
   replicateMirror(targetPortId, frame, MirrorDirection::TX);
 
   outPort.enqueue(frame);
+}
+
+void Switch::printMacTable() const {
+  printf("\n================ [%s] MAC Address Table ================\n",
+         name.c_str());
+  printf("%-6s | %-19s | %-6s | %-8s | %-15s\n", "VLAN", "MAC Address", "Port",
+         "Type", "Last Seen (ns)");
+  printf("-----------------------------------------------------------------\n");
+
+  if (macTable.empty()) {
+    printf("  (MAC table is empty)\n");
+  } else {
+    for (const auto &[key, entry] : macTable) {
+      printf("%-6u | %-19s | %-6u | %-8s | %lu \n", key.first,
+             key.second.toString().c_str(), entry.portId,
+             entry.isStatic ? "Static" : "Dynamic", entry.lastSeenNs);
+    }
+  }
+
+  printf("=================================================================\n");
 }

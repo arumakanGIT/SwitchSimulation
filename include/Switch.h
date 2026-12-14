@@ -56,6 +56,8 @@ public:
     return macTable;
   }
 
+  void printMacTable() const;
+
   // Port Mirroring (SPAN)
   void addMirrorSession(uint16_t monitorPort, uint16_t sourcePort,
                         MirrorDirection dir);

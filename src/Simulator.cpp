@@ -12,8 +12,16 @@ Switch &Simulator::addSwitch(const std::string &name, MACAddress mac,
     throw std::invalid_argument("switch already exists");
   }
 
+  printf("----------------------------\n");
+  printf("creating switch %s with macAddress = %s \n", name.c_str(),
+         mac.toString().c_str());
+
   auto [it, _] =
       switches.emplace(name, std::make_unique<Switch>(name, mac, numPorts));
+
+  printf("switch was created.\n");
+  printf("----------------------------\n");
+
   return *it->second;
 }
 
@@ -22,7 +30,16 @@ EndHost &Simulator::addHost(const std::string &name, MACAddress mac) {
     throw std::invalid_argument("host already exists");
   }
 
+  printf("----------------------------\n");
+
+  printf("creating an EndHost %s. mac address = %s\n", name.c_str(),
+         mac.toString().c_str());
+
   auto [it, _] = hosts.emplace(name, std::make_unique<EndHost>(name, mac));
+
+  printf("host created.%d\n", &it->second);
+
+  printf("----------------------------\n");
   return *it->second;
 }
 
@@ -83,6 +100,20 @@ void Simulator::connect(const EndPoint &a, const EndPoint &b,
   if (b.isSwitch) {
     switches.at(b.name)->getPort(b.portId).Enable();
   }
+
+  printf("connect()::%lu connect two link(%d): %s", currentTime, findLinkFor(a),
+         a.name.c_str());
+
+  if (a.isSwitch) {
+    printf("(Port=%d)", a.portId);
+  }
+
+  printf(" <-> %s", b.name.c_str());
+
+  if (b.isSwitch) {
+    printf("(Port=%d)", b.portId);
+  }
+  printf("\n");
 }
 
 void Simulator::setLinkUp(const EndPoint &ep, bool up) {
@@ -128,12 +159,18 @@ void Simulator::sendFromHost(const std::string &hostName, ethFrame_t frame) {
 
   EndPoint peer = (link->a == srcEp) ? link->b : link->a;
 
+  printf("sendFromHost()::%lu send from %s to %s in link %d\n", currentTime,
+         hostName.c_str(), peer.name.c_str(), link);
+  printf("sendFromHost()::%lu data = %s\n", currentTime, frame.payload.c_str());
+
   scheduleAfter(link->delayNs, [this, peer, f = std::move(frame)]() mutable {
     deliverToEndPoint(peer, std::move(f));
   });
 }
 
 void Simulator::deliverToEndPoint(const EndPoint &dst, ethFrame_t frame) {
+  printf("deliverToEndPoint()::%lu data = %s, dst = %s\n", currentTime,
+         frame.payload.c_str(), dst.name.c_str());
   if (dst.isSwitch) {
     switches.at(dst.name)->receiveFrame(dst.portId, std::move(frame),
                                         currentTime);
@@ -148,6 +185,7 @@ void Simulator::deliverToEndPoint(const EndPoint &dst, ethFrame_t frame) {
 }
 
 void Simulator::drainAllSwitchQueues() {
+
   for (auto &[swName, swPtr] : switches) {
     for (uint16_t pid = 1; pid <= swPtr->getNumPorts(); ++pid) {
       Port &port = swPtr->getPort(pid);
@@ -174,6 +212,7 @@ void Simulator::drainAllSwitchQueues() {
 }
 
 void Simulator::step(uint64_t deltaNs) {
+  printf("step():: deltaNs = %lu", deltaNs);
   uint64_t targetTime = currentTime + deltaNs;
 
   drainAllSwitchQueues();

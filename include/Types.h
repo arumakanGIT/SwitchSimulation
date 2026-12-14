@@ -1,7 +1,6 @@
 #ifndef TYPES_H
 #define TYPES_H
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>

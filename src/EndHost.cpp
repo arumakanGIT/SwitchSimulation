@@ -37,6 +37,9 @@ std::optional<ethFrame_t> EndHost::receiveFrame(const ethFrame_t &frame,
                                                 uint64_t nowNs) {
 
   if (frame.dst != macAddress && !frame.isBroadcast()) {
+    printf("endHost(%s)::receiveFrame()::%lu, receive a frame but frame was't "
+           "for me \n",
+           name.c_str(), nowNs);
     return std::nullopt;
   }
 
@@ -44,13 +47,14 @@ std::optional<ethFrame_t> EndHost::receiveFrame(const ethFrame_t &frame,
   endCounter.rxFrames++;
 
   if (frame.payload == "PING_REQ") {
-    printf("receive PING REQ\n");
+    printf("endHost(%s)::receiveFrame()::%lu receive PING REQ\n", name.c_str(),
+           nowNs);
     return createFrame(frame.src, "PING_REPLY", ETH_P_IP, ControlProtocol::NONE,
                        frame.vlan_id, frame.pcp);
   }
 
   if (frame.payload == "PING_REPLY") {
-    printf("PING completed\nnowNs = %lu", nowNs);
+    printf("EndHost::receiveFrame()::%lu, PING completed", nowNs);
   }
 
   return std::nullopt;

@@ -3,14 +3,13 @@ project(SwitchSimulation VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_executable(SwitchSimulation src/main.cpp
-    include/EndHost.h
-    src/EndHost.cpp
-    include/Simulator.h
-    src/Simulator.cpp
-    include/Switch.h
+add_executable(SwitchSimulation
+    src/main.cpp
+    src/Port.cpp
     src/Switch.cpp
-    include/Types.h)
+    src/EndHost.cpp
+    src/Simulator.cpp
+)
 
 include(CTest)
 enable_testing()
