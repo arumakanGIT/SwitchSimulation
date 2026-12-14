@@ -128,7 +128,7 @@ void Switch::clearMirrorSession(uint16_t monitorPort) {
 
 void Switch::replicateMirror(uint16_t portId, const ethFrame_t &frame,
                              MirrorDirection dir) {
-  for (auto item : mirrorSessions) {
+  for (const auto &item : mirrorSessions) {
     if (item.sourcePort == portId &&
         (item.direction == MirrorDirection::BOTH || item.direction == dir)) {
       Port &monPort = getPort(item.monitorPort);
@@ -143,21 +143,19 @@ void Switch::replicateMirror(uint16_t portId, const ethFrame_t &frame,
 
 void Switch::registerControlHandler(ControlProtocol proto,
                                     ControlHandler handler) {
-  // TODO:
-  // تابع پردازشگر پروتکل (مثل RSTP یا LACP) را در نقشه controlHandlers[proto]
-  // ذخیره کن.
+  controlHandlers[proto] = std::move(handler);
 }
 
 void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
 
   Port &inPort = getPort(inPortId);
+
   if (!inPort.isUp()) {
     return;
   }
 
   inPort.counters().rxFrames++;
   inPort.counters().rxBytes += frame.size;
-
   frame.ingressTime = nowNs;
 
   replicateMirror(inPortId, frame, MirrorDirection::RX);
@@ -173,16 +171,7 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     }
     return;
   }
-  // CPU (Control Plane Punt)
-  // - نکته واقعی: بسته‌های کنترلی (BPDU, LACP, ERPS,
-  // OAM, PTP) حتی روی پورت BLOCKING هم دریافت می‌شوند
-  //   و هرگز به پورت‌های دیگر Flood نمی‌شوند!
-  // - اگر frame.controlProto != ControlProtocol::NONE بود:
-  //   - در controlHandlers دنبال frame.controlProto بگرد.
-  //   - اگر پیدا شد، هندلرش را صدا بزن: it->second(inPortId, frame);
-  //   - در هر صورت return کن.
 
-  // RSTP or ERPS
   if (inPort.getForwardingState() == ForwardingState::BLOCKING) {
     inPort.counters().droppedState++;
     return;
@@ -198,11 +187,13 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
 
   if ((frame.src.bytes[0] & 0x01) == 0) {
     auto key = std::make_pair(vlan, frame.src);
-    if (macTable.find(key) != macTable.end()) {
-      if (macTable[key].portId != inPortId && !macTable[key].isStatic) {
+    auto it = macTable.find(key);
+    if (it != macTable.end()) {
+      if (it->second.portId != inPortId && !it->second.isStatic) {
         LOG_PRINT("MAC Move");
-        macTable[key].portId = inPortId;
+        it->second.portId = inPortId;
       }
+      it->second.lastSeenNs = nowNs;
     } else {
       macTable[key] = MacEntry{inPortId, nowNs, false};
     }
@@ -212,63 +203,52 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     return;
   }
 
-  if ((frame.dst.bytes[0] & 0x01) != 0) {
-    for (auto port : ports) {
+  // Broadcast to all
+  if (frame.isBroadcast() || (frame.dst.bytes[0] & 0x01) != 0) {
+    for (const auto &port : ports) {
       if (port.getId() != inPortId) {
         egressProcess(port.getId(), frame, vlan);
       }
     }
-  }
-
-  // - اگر frame.isBroadcast() است یا بیت Multicast دارد ((frame.dst.bytes[0] &
-  // 0x01) != 0):
-  //   - Flooding: روی تمام پورت‌های 1 تا getNumPorts()
-  //   حلقه بزن؛ هر پورتی که
-  //   != inPortId بود، egressProcess را صدا بزن.
-  // - در غیر این صورت (Unicast):
-  else {
-    if (macTable.find(std::make_pair(vlan, frame.dst)) != macTable.end()) {
-      egressProcess(macTable[std::make_pair(vlan, frame.dst)].portId, frame,
-                    vlan);
+  } else {
+    auto it = macTable.find(std::make_pair(vlan, frame.dst));
+    if (it != macTable.end()) {
+      uint16_t targetPort = it->second.portId;
+      if (targetPort == inPortId) {
+        return;
+      }
+      egressProcess(targetPort, frame, vlan);
     } else {
-      for (auto port : ports) {
+      for (const auto &port : ports) {
         if (port.getId() != inPortId) {
           egressProcess(port.getId(), frame, vlan);
         }
       }
     }
   }
-  //   - در macTable به دنبال {vlan, frame.dst} بگرد.
-  //   - اگر پیدا نشد (Unknown Unicast):
-  //     - Flooding: روی تمام پورت‌ها به جز inPortId تابع
-  //     egressProcess را صدا بزن.
-  //   - اگر پیدا شد (Known Unicast):
-  //     - uint16_t targetPort = it->second.portId;
-  //     - اگر targetPort == inPortId بود -> Drop کن (بسته به پورتی که از آن
-  //     آمده برنمی‌گردد) و return.
-  //     - در غیر این صورت -> egressProcess(targetPort, frame, vlan) را صدا بزن.
 }
 
 // Egress Pipeline
 
 void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
                            uint16_t vlan) {
-  // TODO: هر بسته‌ای که قصد خروج از یک پورت را
-  // دارد باید از این فیلترهای خروجی رد شود:
+  Port &outPort = getPort(targetPortId);
+  if (!outPort.isUp() ||
+      outPort.getForwardingState() != ForwardingState::FORWARDING) {
+    return;
+  }
 
-  // 1. پورت مقصد را بگیر: Port &outPort = getPort(targetPortId);
-  // 2. اگر !outPort.isUp() یا outPort.getForwardingState() !=
-  // ForwardingState::FORWARDING بود -> return.
-  // 3. بررسی عضویت VLAN در خروجی (Egress VLAN Filtering):
-  //    - اگر !outPort.isVlanAllowed(vlan) بود -> return (بسته اجازه خروج روی
-  //    این پورت را ندارد).
-  // 4. اعمال قوانین تگ‌گذاری 802.1Q (Tag / Untag):
-  //    - اگر outPort.tagOnEgress(vlan) == true بود -> frame.vlan_id = vlan;
-  //    - در غیر این صورت -> frame.vlan_id = std::nullopt; (تگ حذف
-  //    می‌شود تا فریم Untagged خارج شود).
-  // 5. آینه‌سازی خروجی (Egress SPAN - بعد از اعمال
-  // تغییرات تگ VLAN روی فریم!):
-  //    - صدا بزن: replicateMirror(targetPortId, frame, MirrorDirection::TX);
-  // 6. تحویل به صف سخت‌افزاری QoS پورت خروجی:
-  //    - outPort.enqueue(std::move(frame));
+  if (!outPort.isVlanAllowed(vlan)) {
+    return;
+  }
+
+  if (outPort.tagOnEgress(vlan)) {
+    frame.vlan_id = vlan;
+  } else {
+    frame.vlan_id = std::nullopt;
+  }
+
+  replicateMirror(targetPortId, frame, MirrorDirection::TX);
+
+  outPort.enqueue(frame);
 }

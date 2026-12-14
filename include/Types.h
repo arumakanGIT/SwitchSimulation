@@ -1,6 +1,7 @@
 #ifndef TYPES_H
 #define TYPES_H
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -76,7 +77,7 @@ struct ethFrame_t {
   //-----------------------------
   // 3. payload
 
-  uint16_t size;
+  uint64_t size;
   std::string payload;
 
   //-----------------------------
