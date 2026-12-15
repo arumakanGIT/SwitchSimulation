@@ -1,4 +1,3 @@
-#include "LoopDetect.h"
 #include "NodeCli.h"
 #include "Simulator.h"
 #include "SocketNode.h"
