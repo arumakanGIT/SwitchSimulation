@@ -63,8 +63,6 @@ bool Switch::hasVlan(uint16_t vlanId) const {
   return activeVlans.find(vlanId) != activeVlans.end();
 }
 
-// MAC
-
 void Switch::ageMacTable(uint64_t nowNs) {
   std::lock_guard<std::mutex> lock(tableMtx);
   for (auto it = macTable.begin(); it != macTable.end();) {
@@ -103,8 +101,6 @@ void Switch::flushMacTable(std::optional<uint16_t> vlanId) {
     }
   }
 }
-
-// Port Mirroring
 
 void Switch::addMirrorSession(uint16_t monitorPort, uint16_t sourcePort,
                               MirrorDirection dir) {
@@ -154,8 +150,6 @@ void Switch::replicateMirror(uint16_t portId, const ethFrame_t &frame,
   }
 }
 
-// Control Plane
-
 void Switch::registerControlHandler(ControlProtocol proto,
                                     ControlHandler handler) {
   controlHandlers[proto] = std::move(handler);
@@ -197,6 +191,11 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
 
   printf("switch::receiveFrame()::%lu, Normal Frame (ControlProtocol::NONE) \n",
          nowNs);
+
+  if (loopbackCheckHandler && loopbackCheckHandler(inPortId)) {
+    inPort.enqueue(std::move(frame));
+    return;
+  }
 
   if (inPort.getForwardingState() == ForwardingState::BLOCKING) {
     inPort.counters().droppedState++;
@@ -318,8 +317,6 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     }
   }
 }
-
-// Egress Pipeline
 
 void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
                            uint16_t vlan) {

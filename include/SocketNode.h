@@ -2,6 +2,7 @@
 #define SOCKET_NODE_H
 
 #include "EndHost.h"
+#include "Eoam.h"
 #include "LoopDetect.h"
 #include "Switch.h"
 #include "ThreadPool.h"
@@ -44,6 +45,8 @@ public:
 
   LoopDetect &getLoopDetect() { return loopDetect; }
 
+  Eoam &getEoam() { return eoam; }
+
 private:
   struct PortSocket {
     uint16_t portId = 0;
@@ -69,6 +72,8 @@ private:
   LoopDetect loopDetect;
   std::thread timerThread;
   void timerLoop();
+
+  Eoam eoam;
 };
 
 class HostSocketNode {

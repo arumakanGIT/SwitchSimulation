@@ -16,6 +16,7 @@ add_executable(SwitchSimulation
     src/NodeCli.cpp
     include/LoopDetect.h
     src/LoopDetect.cpp
+    src/Eoam.cpp
 )
 
 include(CTest)

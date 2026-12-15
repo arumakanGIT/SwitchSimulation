@@ -40,16 +40,13 @@ public:
   const std::string &getName() const { return name; }
   MACAddress getMACAddress() const { return macAddress; }
 
-  // Port Management
   Port &getPort(uint16_t portId);
   uint16_t getNumPorts() const { return static_cast<uint16_t>(ports.size()); }
 
-  // VLAN Database
   void addVlan(uint16_t vlanId);
   void removeVlan(uint16_t vlanId);
   bool hasVlan(uint16_t vlanId) const;
 
-  // MAC Table
   void setMacAgingTime(uint64_t agingNs) { macAgingTimeNs = agingNs; }
   void ageMacTable(uint64_t nowNs);
   void flushMacTable(std::optional<uint16_t> vlanId = std::nullopt);
@@ -60,16 +57,19 @@ public:
 
   void printMacTable() const;
 
-  // Port Mirroring (SPAN)
   void addMirrorSession(uint16_t monitorPort, uint16_t sourcePort,
                         MirrorDirection dir);
   void clearMirrorSession(uint16_t monitorPort);
 
-  // Control Plane Hooks
   void registerControlHandler(ControlProtocol proto, ControlHandler handler);
 
-  // Main Data Plane Pipeline
   void receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs);
+
+  using LoopbackCheckHandler = std::function<bool(uint16_t portId)>;
+
+  void registerLoopbackCheckHandler(LoopbackCheckHandler handler) {
+    loopbackCheckHandler = std::move(handler);
+  }
 
 private:
   void replicateMirror(uint16_t portId, const ethFrame_t &frame,
@@ -90,6 +90,8 @@ private:
   mutable std::mutex tableMtx;
   mutable std::mutex mirrorMtx;
   ThreadPool txPool{4};
+
+  LoopbackCheckHandler loopbackCheckHandler;
 };
 
 #endif // SWITCH_H

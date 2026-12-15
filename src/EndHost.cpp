@@ -59,6 +59,5 @@ std::optional<ethFrame_t> EndHost::receiveFrame(const ethFrame_t &frame,
 
   printf("EndHost::receiveFrame() , receive frame. payload = %s\n",
          frame.payload.c_str());
-
   return std::nullopt;
 }

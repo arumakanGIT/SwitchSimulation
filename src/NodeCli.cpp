@@ -75,6 +75,18 @@ void printSwitchHelp() {
          "port(s)\n");
   printf("  show loopdetect                        - Show loop detection "
          "status & counters\n");
+  printf("  eoam enable <port|all>                 - Enable IEEE 802.3ah Link "
+         "OAM\n");
+  printf("  eoam disable <port|all>                - Disable IEEE 802.3ah Link "
+         "OAM\n");
+  printf("  eoam fault <port> <on|off>             - Simulate unidirectional "
+         "Link Fault\n");
+  printf("  eoam dying-gasp <port>                 - Send emergency Dying Gasp "
+         "OAMPDU\n");
+  printf("  eoam loopback <port> <on|off>          - Enable/Disable Remote "
+         "Loopback on peer\n");
+  printf("  show eoam                              - Show EOAM discovery & "
+         "fault status\n");
 }
 
 void printHostHelp() {
@@ -172,6 +184,8 @@ void runSwitchCli(SwitchSocketNode &node) {
           printf("\n");
         } else if (args[1] == "loopdetect") {
           node.getLoopDetect().printStatus();
+        } else if (args[1] == "eoam") {
+          node.getEoam().printStatus();
         }
       } else if (cmd == "vlan" && args.size() == 3) {
         uint16_t vid = static_cast<uint16_t>(std::stoi(args[2]));
@@ -263,6 +277,72 @@ void runSwitchCli(SwitchSocketNode &node) {
           }
         } else {
           printf("Usage: loopdetect <enable|disable> <port|all>\n");
+        }
+      } else if (cmd == "eoam" && args.size() >= 3) {
+        if (args[1] == "enable" && args.size() == 3) {
+          if (args[2] == "all") {
+            node.getEoam().enableAll();
+            printf("EOAM enabled on all ports.\n");
+          } else {
+            uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+            if (pid == 0 || pid > sw.getNumPorts()) {
+              printf("Invalid port number.\n");
+            } else {
+              node.getEoam().enablePort(pid);
+              printf("EOAM enabled on port %u.\n", pid);
+            }
+          }
+        } else if (args[1] == "disable" && args.size() == 3) {
+          if (args[2] == "all") {
+            node.getEoam().disableAll();
+            printf("EOAM disabled on all ports.\n");
+          } else {
+            uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+            if (pid == 0 || pid > sw.getNumPorts()) {
+              printf("Invalid port number.\n");
+            } else {
+              node.getEoam().disablePort(pid);
+              printf("EOAM disabled on port %u.\n", pid);
+            }
+          }
+        } else if (args[1] == "fault" && args.size() == 4) {
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+          if (pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid port number.\n");
+          } else if (args[3] == "on" || args[3] == "off") {
+            bool fault = (args[3] == "on");
+            node.getEoam().setLinkFault(pid, fault);
+            printf("EOAM Link Fault on port %u set to %s.\n", pid,
+                   fault ? "ON" : "OFF");
+          } else {
+            printf("Usage: eoam fault  <on|off>\n");
+          }
+        } else if (args[1] == "dying-gasp" && args.size() == 3) {
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+          if (pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid port number.\n");
+          } else {
+            node.getEoam().sendDyingGasp(pid);
+            printf("EOAM Dying Gasp sent on port %u.\n", pid);
+          }
+        } else if (args[1] == "loopback" && args.size() == 4) {
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+          if (pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid port number.\n");
+          } else if (args[3] == "on" || args[3] == "off") {
+            bool enable = (args[3] == "on");
+            node.getEoam().setRemoteLoopback(pid, enable);
+            printf("EOAM Remote Loopback request (%s) sent on port %u.\n",
+                   enable ? "ENABLE" : "DISABLE", pid);
+          } else {
+            printf("Usage: eoam loopback  <on|off>\n");
+          }
+        } else {
+          printf("Usage:\n"
+                 "  eoam <enable|disable> <port|all>\n"
+                 "  eoam fault  <on|off>\n"
+                 "  eoam dying-gasp \n"
+                 "  eoam loopback  <on|off>\n");
         }
       } else {
         printf("Unknown command. Type 'help'.\n");
