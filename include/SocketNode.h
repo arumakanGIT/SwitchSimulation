@@ -3,6 +3,7 @@
 
 #include "EndHost.h"
 #include "Eoam.h"
+#include "Lacp.h"
 #include "LoopDetect.h"
 #include "Switch.h"
 #include "ThreadPool.h"
@@ -46,6 +47,7 @@ public:
   LoopDetect &getLoopDetect() { return loopDetect; }
 
   Eoam &getEoam() { return eoam; }
+  LacpEngine &getLacp() { return lacp; }
 
 private:
   struct PortSocket {
@@ -74,6 +76,7 @@ private:
   void timerLoop();
 
   Eoam eoam;
+  LacpEngine lacp;
 };
 
 class HostSocketNode {

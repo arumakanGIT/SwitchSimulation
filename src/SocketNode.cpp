@@ -1,5 +1,6 @@
 #include "SocketNode.h"
 #include "Eoam.h"
+#include "Lacp.h"
 #include "LoopDetect.h"
 #include <arpa/inet.h>
 #include <chrono>
@@ -150,7 +151,7 @@ std::optional<ethFrame_t> deserializeFrame(const uint8_t *data, size_t len) {
 
 SwitchSocketNode::SwitchSocketNode(std::string name, MACAddress mac,
                                    uint16_t numPorts, uint16_t baseUdpPort)
-    : sw(std::move(name), mac, numPorts), loopDetect(sw), eoam(sw) {
+    : sw(std::move(name), mac, numPorts), loopDetect(sw), eoam(sw), lacp(sw) {
   portSockets.reserve(numPorts);
   for (uint16_t pid = 1; pid <= numPorts; ++pid) {
     PortSocket ps;
@@ -181,6 +182,8 @@ void SwitchSocketNode::timerLoop() {
     loopDetect.tick(nowNs);
 
     eoam.tick(nowNs);
+
+    lacp.tick(nowNs);
 
     drainAllPorts();
 

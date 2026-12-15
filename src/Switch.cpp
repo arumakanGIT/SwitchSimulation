@@ -206,6 +206,13 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     return;
   }
 
+  uint16_t logicalInPort = inPortId;
+  if (lagLookupHandler) {
+    if (auto lagOpt = lagLookupHandler(inPortId)) {
+      logicalInPort = static_cast<uint16_t>(1000 + *lagOpt);
+    }
+  }
+
   uint16_t vlan =
       frame.vlan_id.has_value() ? frame.vlan_id.value() : inPort.getPVID();
 
@@ -226,22 +233,14 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
       auto key = std::make_pair(vlan, frame.src);
       auto it = macTable.find(key);
       if (it != macTable.end()) {
-        printf(
-            "switch::receiveFrame()::%lu, while learning mac address, the mac "
-            "address already exists in mac Table \n",
-            nowNs);
-        if (it->second.portId != inPortId && !it->second.isStatic) {
-          printf("switch::receiveFrame()::%lu, MAC Move. (mac address already "
-                 "exists but port was changed\n",
-                 nowNs);
-          it->second.portId = inPortId;
+        if (it->second.portId != logicalInPort && !it->second.isStatic) {
+          printf("switch::receiveFrame()::%lu, MAC Move (port changed to %u)\n",
+                 nowNs, logicalInPort);
+          it->second.portId = logicalInPort;
         }
         it->second.lastSeenNs = nowNs;
       } else {
-        macTable[key] = MacEntry{inPortId, nowNs, false};
-        printf("switch::receiveFrame()::%lu, learning mac entery from received "
-               "frame\n",
-               nowNs);
+        macTable[key] = MacEntry{logicalInPort, nowNs, false};
         learnedNew = true;
       }
     }
@@ -261,12 +260,28 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
   if (frame.isBroadcast() || (frame.dst.bytes[0] & 0x01) != 0) {
     printf("switch::receiveFrame()::%lu, frame dst was broadcast\n", nowNs);
     std::vector<std::future<void>> tasks;
+    std::set<uint16_t> floodedLags;
+
     for (const auto &port : ports) {
       uint16_t pid = port.getId();
-      if (pid != inPortId) {
-        tasks.push_back(txPool.enqueue(
-            [this, pid, frame, vlan]() { egressProcess(pid, frame, vlan); }));
+      if (pid == inPortId) {
+        continue;
       }
+
+      if (lagLookupHandler) {
+        if (auto lagOpt = lagLookupHandler(pid)) {
+          if (logicalInPort == static_cast<uint16_t>(1000 + *lagOpt)) {
+            continue;
+          }
+          if (floodedLags.count(*lagOpt) > 0) {
+            continue;
+          }
+          floodedLags.insert(*lagOpt);
+        }
+      }
+
+      tasks.push_back(txPool.enqueue(
+          [this, pid, frame, vlan]() { egressProcess(pid, frame, vlan); }));
     }
     for (auto &t : tasks) {
       t.get();
@@ -284,11 +299,30 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     if (targetPortOpt.has_value()) {
       printf("switch::receiveFrame()::%lu, switch know the dst port\n", nowNs);
       uint16_t targetPort = targetPortOpt.value();
-      if (targetPort == inPortId) {
+
+      if (targetPort == logicalInPort) {
         return;
       }
-      auto f = txPool.enqueue([this, targetPort, frame, vlan]() {
-        egressProcess(targetPort, frame, vlan);
+
+      uint16_t physicalOutPort = targetPort;
+      if (targetPort > 1000) {
+        uint16_t lagId = static_cast<uint16_t>(targetPort - 1000);
+        std::vector<uint16_t> members = lagMembersHandler
+                                            ? lagMembersHandler(lagId)
+                                            : std::vector<uint16_t>{};
+        if (members.empty()) {
+          return;
+        }
+
+        uint32_t hash = 0;
+        for (size_t i = 0; i < 6; ++i) {
+          hash = (hash * 31u) ^ frame.src.bytes[i] ^ frame.dst.bytes[i];
+        }
+        physicalOutPort = members[hash % members.size()];
+      }
+
+      auto f = txPool.enqueue([this, physicalOutPort, frame, vlan]() {
+        egressProcess(physicalOutPort, frame, vlan);
       });
       f.get();
     } else {
@@ -296,22 +330,31 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
              "port, so switch will broadcast frame to all port \n",
              nowNs);
       std::vector<std::future<void>> tasks;
+      std::set<uint16_t> floodedLags;
 
       for (const auto &port : ports) {
-        printf(">>>>>> flood to portId = %d\n", port.getId());
         uint16_t pid = port.getId();
-        if (pid != inPortId) {
-          tasks.push_back(txPool.enqueue([this, pid, frame, vlan]() {
-            printf("push broadcast frame to egressProcess of port\n");
-            egressProcess(pid, frame, vlan);
-          }));
+        if (pid == inPortId) {
+          continue;
         }
+
+        if (lagLookupHandler) {
+          if (auto lagOpt = lagLookupHandler(pid)) {
+            if (logicalInPort == static_cast<uint16_t>(1000 + *lagOpt)) {
+              continue;
+            }
+            if (floodedLags.count(*lagOpt) > 0) {
+              continue;
+            }
+            floodedLags.insert(*lagOpt);
+          }
+        }
+
+        tasks.push_back(txPool.enqueue(
+            [this, pid, frame, vlan]() { egressProcess(pid, frame, vlan); }));
       }
 
-      printf("after for\n");
-
       for (auto &t : tasks) {
-        printf("t.get()\n");
         t.get();
       }
     }
@@ -327,8 +370,7 @@ void Switch::egressProcess(uint16_t targetPortId, ethFrame_t frame,
   }
 
   if (!outPort.isVlanAllowed(vlan)) {
-
-    printf("switch::receiveFrame()::, vlan not allowed. frame dropped \n");
+    printf("switch::egressProcess()::, vlan not allowed. frame dropped \n");
     return;
   }
 

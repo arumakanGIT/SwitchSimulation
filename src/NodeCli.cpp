@@ -87,6 +87,16 @@ void printSwitchHelp() {
          "Loopback on peer\n");
   printf("  show eoam                              - Show EOAM discovery & "
          "fault status\n");
+  printf("  lag add <lag_id> <port> [active|passive] [prio] - Add port to LAG "
+         "(lower prio = primary)\n");
+  printf("  lag del <port>                                  - Remove port from "
+         "LAG\n");
+  printf("  lag max-active <lag_id> <count>                 - Set max active "
+         "links (0 = unlimited)\n");
+  printf("  lag prio <port> <priority>                      - Set port "
+         "priority (lower = preferred)\n");
+  printf("  show lacp                                       - Show LACP "
+         "negotiation & Active/Backup roles\n");
 }
 
 void printHostHelp() {
@@ -186,6 +196,8 @@ void runSwitchCli(SwitchSocketNode &node) {
           node.getLoopDetect().printStatus();
         } else if (args[1] == "eoam") {
           node.getEoam().printStatus();
+        } else if (args[1] == "lacp") {
+          node.getLacp().printStatus();
         }
       } else if (cmd == "vlan" && args.size() == 3) {
         uint16_t vid = static_cast<uint16_t>(std::stoi(args[2]));
@@ -343,6 +355,63 @@ void runSwitchCli(SwitchSocketNode &node) {
                  "  eoam fault  <on|off>\n"
                  "  eoam dying-gasp \n"
                  "  eoam loopback  <on|off>\n");
+        }
+      } else if (cmd == "lag" && args.size() >= 3) {
+        if (args[1] == "add" && args.size() >= 4 && args.size() <= 6) {
+          uint16_t lagId = static_cast<uint16_t>(std::stoi(args[2]));
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[3]));
+          bool isActive = true;
+          uint16_t prio = 32768;
+
+          if (args.size() >= 5) {
+            if (args[4] == "active") {
+              isActive = true;
+            } else if (args[4] == "passive") {
+              isActive = false;
+            } else {
+              printf("Usage: lag add <lag_id> <port> [active|passive] "
+                     "[priority]\n");
+              return;
+            }
+          }
+          if (args.size() == 6) {
+            prio = static_cast<uint16_t>(std::stoi(args[5]));
+          }
+
+          if (lagId == 0 || pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid LAG ID or port number.\n");
+          } else {
+            node.getLacp().addPortToLag(pid, lagId, isActive, prio);
+          }
+        } else if (args[1] == "del" && args.size() == 3) {
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+          if (pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid port number.\n");
+          } else {
+            node.getLacp().removePortFromLag(pid);
+          }
+        } else if (args[1] == "max-active" && args.size() == 4) {
+          uint16_t lagId = static_cast<uint16_t>(std::stoi(args[2]));
+          uint16_t maxAct = static_cast<uint16_t>(std::stoi(args[3]));
+          if (lagId == 0) {
+            printf("Invalid LAG ID.\n");
+          } else {
+            node.getLacp().setLagMaxActive(lagId, maxAct);
+          }
+        } else if (args[1] == "prio" && args.size() == 4) {
+          uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+          uint16_t prio = static_cast<uint16_t>(std::stoi(args[3]));
+          if (pid == 0 || pid > sw.getNumPorts()) {
+            printf("Invalid port number.\n");
+          } else {
+            node.getLacp().setPortPriority(pid, prio);
+          }
+        } else {
+          printf("Usage:\n"
+                 "  lag add <lag_id> <port> [active|passive] [priority]\n"
+                 "  lag del <port>\n"
+                 "  lag max-active <lag_id> <count>\n"
+                 "  lag prio <port> <priority>\n");
         }
       } else {
         printf("Unknown command. Type 'help'.\n");

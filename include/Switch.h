@@ -71,10 +71,23 @@ public:
     loopbackCheckHandler = std::move(handler);
   }
 
+  using LagLookupHandler =
+      std::function<std::optional<uint16_t>(uint16_t portId)>;
+  using LagMembersHandler =
+      std::function<std::vector<uint16_t>(uint16_t lagId)>;
+
+  void registerLagHandlers(LagLookupHandler lookup, LagMembersHandler members) {
+    lagLookupHandler = std::move(lookup);
+    lagMembersHandler = std::move(members);
+  }
+
 private:
   void replicateMirror(uint16_t portId, const ethFrame_t &frame,
                        MirrorDirection dir);
   void egressProcess(uint16_t targetPortId, ethFrame_t frame, uint16_t vlan);
+
+  LagLookupHandler lagLookupHandler;
+  LagMembersHandler lagMembersHandler;
 
   std::string name;
   MACAddress macAddress;

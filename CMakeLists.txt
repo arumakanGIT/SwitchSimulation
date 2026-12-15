@@ -17,6 +17,7 @@ add_executable(SwitchSimulation
     include/LoopDetect.h
     src/LoopDetect.cpp
     src/Eoam.cpp
+    src/Lacp.cpp
 )
 
 include(CTest)
