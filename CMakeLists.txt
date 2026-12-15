@@ -14,6 +14,8 @@ add_executable(SwitchSimulation
     src/ThreadPool.cpp
     src/SocketNode.cpp
     src/NodeCli.cpp
+    include/LoopDetect.h
+    src/LoopDetect.cpp
 )
 
 include(CTest)

@@ -1,3 +1,4 @@
+#include "LoopDetect.h"
 #include "NodeCli.h"
 #include "Simulator.h"
 #include "SocketNode.h"
@@ -62,7 +63,7 @@ static std::string generateRandomUnicastMac() {
   std::uniform_int_distribution<unsigned int> dist(1, 254);
 
   char buf[18];
-  snprintf(buf, sizeof(buf), "02:00:00:%02x:%02x:%02x", dist(gen), dist(gen),
+  snprintf(buf, sizeof(buf), "2c:fd:a1:%02x:%02x:%02x", dist(gen), dist(gen),
            dist(gen));
   return std::string(buf);
 }
@@ -85,12 +86,14 @@ int main() {
           static_cast<uint16_t>(std::stoi(promptLine("Number of Ports", "4")));
       uint16_t basePort = static_cast<uint16_t>(
           std::stoi(promptLine("Base UDP Port (0 = auto)", "10000")));
-      std::string macStr = promptLine("Switch MAC", "02:00:00:00:01:00");
+      std::string macAddress = generateRandomUnicastMac();
+      std::string macStr = promptLine("Switch MAC", macAddress);
 
-      MACAddress mac{{0x02, 0x00, 0x00, 0x00, 0x01, 0x00}};
+      MACAddress mac{};
       if (!parseMacAddress(macStr, mac)) {
-        printf("Invalid MAC format, using default 02:00:00:00:01:00\n");
+        printf("Invalid MAC format, using default %s\n", macStr.c_str());
       }
+      printf("mac address = %s \n", mac.toString().c_str());
 
       SwitchSocketNode node(name, mac, numPorts, basePort);
       node.start();
@@ -103,9 +106,11 @@ int main() {
           std::stoi(promptLine("Local UDP Port (0 = auto)", "0")));
       std::string macAddress = generateRandomUnicastMac();
       std::string macStr = promptLine("Host MAC", macAddress);
-
       MACAddress mac{};
       parseMacAddress(macStr, mac);
+      printf("main::main() macStr = %s\n", macStr.c_str());
+      printf("main::main() macAddress = %s\n", macAddress.c_str());
+      printf("main::main() mac = %s\n", mac.toString().c_str());
       if (!parseMacAddress(macStr, mac)) {
         printf("Invalid MAC format, using default %s\n", macAddress.c_str());
       }

@@ -35,6 +35,8 @@ ethFrame_t EndHost::createPingFrame(MACAddress dst, uint8_t pcp) {
 
 std::optional<ethFrame_t> EndHost::receiveFrame(const ethFrame_t &frame,
                                                 uint64_t nowNs) {
+  printf("EndHost::receiveFrame() , receive frame. payload = %s\n",
+         frame.payload.c_str());
 
   if (frame.dst != macAddress && !frame.isBroadcast()) {
     printf("endHost(%s)::receiveFrame()::%lu, receive a frame but frame was't "

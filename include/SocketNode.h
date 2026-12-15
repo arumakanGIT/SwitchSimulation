@@ -2,6 +2,7 @@
 #define SOCKET_NODE_H
 
 #include "EndHost.h"
+#include "LoopDetect.h"
 #include "Switch.h"
 #include "ThreadPool.h"
 #include "Types.h"
@@ -19,13 +20,9 @@ struct PeerEndpoint {
   bool connected = false;
 };
 
-// Serialization helpers for ethFrame_t over UDP
 std::vector<uint8_t> serializeFrame(const ethFrame_t &frame);
 std::optional<ethFrame_t> deserializeFrame(const uint8_t *data, size_t len);
 
-// ============================================================================
-// Switch Socket Node (1 UDP socket per switch port)
-// ============================================================================
 class SwitchSocketNode {
 public:
   SwitchSocketNode(std::string name, MACAddress mac, uint16_t numPorts,
@@ -44,6 +41,8 @@ public:
   Switch &getSwitch() { return sw; }
   const Switch &getSwitch() const { return sw; }
   uint16_t getLocalUdpPort(uint16_t portId) const;
+
+  LoopDetect &getLoopDetect() { return loopDetect; }
 
 private:
   struct PortSocket {
@@ -66,11 +65,12 @@ private:
   std::atomic<bool> running{false};
   std::thread rxThread;
   ThreadPool ioPool{4};
+
+  LoopDetect loopDetect;
+  std::thread timerThread;
+  void timerLoop();
 };
 
-// ============================================================================
-// EndHost Socket Node (1 UDP socket for the host NIC)
-// ============================================================================
 class HostSocketNode {
 public:
   HostSocketNode(std::string name, MACAddress mac, uint16_t listenUdpPort = 0);

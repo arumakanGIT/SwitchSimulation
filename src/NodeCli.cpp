@@ -69,6 +69,12 @@ void printSwitchHelp() {
       "  mac flush [vid]                        - Flush dynamic MAC entries\n"
       "  help                                   - Show this help\n"
       "  quit | exit                            - Stop node and exit\n\n");
+  printf("  loopdetect enable <port|all>           - Enable loop detection on "
+         "port(s)\n");
+  printf("  loopdetect disable <port|all>          - Disable loop detection on "
+         "port(s)\n");
+  printf("  show loopdetect                        - Show loop detection "
+         "status & counters\n");
 }
 
 void printHostHelp() {
@@ -149,19 +155,23 @@ void runSwitchCli(SwitchSocketNode &node) {
         if (args[1] == "mac") {
           sw.printMacTable();
         } else if (args[1] == "port") {
-          printf(
-              "\nPort | State | Mode   | PVID | RX Fr  | TX Fr  | DropVLAN\n");
-          printf(
-              "----------------------------------------------------------\n");
+          printf("\nPort | Link  | FwState    | Mode   | PVID | RX Fr  | TX Fr "
+                 " | DropVLAN\n");
+          printf("-------------------------------------------------------------"
+                 "----------\n");
           for (uint16_t pid = 1; pid <= sw.getNumPorts(); ++pid) {
             Port &p = sw.getPort(pid);
             const auto &c = p.getCounter();
-            printf("%-4u | %-5s | %-6s | %-4u | %-6" PRIu64 " | %-6" PRIu64
-                   " | %" PRIu64 "\n",
-                   pid, p.isUp() ? "UP" : "DOWN", portModeStr(p.getPortMode()),
-                   p.getPVID(), c.rxFrames, c.txFrames, c.droppedVlan);
+            printf("%-4u | %-5s | %-10s | %-6s | %-4u | %-6" PRIu64
+                   " | %-6" PRIu64 " | %" PRIu64 "\n",
+                   pid, p.isUp() ? "UP" : "DOWN",
+                   Port::forwardingStateStr(p.getForwardingState()),
+                   portModeStr(p.getPortMode()), p.getPVID(), c.rxFrames,
+                   c.txFrames, c.droppedVlan);
           }
           printf("\n");
+        } else if (args[1] == "loopdetect") {
+          node.getLoopDetect().printStatus();
         }
       } else if (cmd == "vlan" && args.size() == 3) {
         uint16_t vid = static_cast<uint16_t>(std::stoi(args[2]));
@@ -218,10 +228,41 @@ void runSwitchCli(SwitchSocketNode &node) {
           printf("Mirror session cleared for monitor port %u.\n", mon);
         }
       } else if (cmd == "mac" && args.size() >= 2 && args[1] == "flush") {
+
         if (args.size() == 3) {
           sw.flushMacTable(static_cast<uint16_t>(std::stoi(args[2])));
         } else {
           sw.flushMacTable(std::nullopt);
+        }
+      } else if (cmd == "loopdetect" && args.size() == 3) {
+        if (args[1] == "enable") {
+          if (args[2] == "all") {
+            node.getLoopDetect().enableAll();
+            printf("Loop detection enabled on all ports.\n");
+          } else {
+            uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+            if (pid == 0 || pid > sw.getNumPorts()) {
+              printf("Invalid port number.\n");
+            } else {
+              node.getLoopDetect().enablePort(pid);
+              printf("Loop detection enabled on port %u.\n", pid);
+            }
+          }
+        } else if (args[1] == "disable") {
+          if (args[2] == "all") {
+            node.getLoopDetect().disableAll();
+            printf("Loop detection disabled on all ports.\n");
+          } else {
+            uint16_t pid = static_cast<uint16_t>(std::stoi(args[2]));
+            if (pid == 0 || pid > sw.getNumPorts()) {
+              printf("Invalid port number.\n");
+            } else {
+              node.getLoopDetect().disablePort(pid);
+              printf("Loop detection disabled on port %u.\n", pid);
+            }
+          }
+        } else {
+          printf("Usage: loopdetect <enable|disable> <port|all>\n");
         }
       } else {
         printf("Unknown command. Type 'help'.\n");

@@ -1,4 +1,5 @@
 #include "SocketNode.h"
+#include "LoopDetect.h"
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
@@ -148,7 +149,7 @@ std::optional<ethFrame_t> deserializeFrame(const uint8_t *data, size_t len) {
 
 SwitchSocketNode::SwitchSocketNode(std::string name, MACAddress mac,
                                    uint16_t numPorts, uint16_t baseUdpPort)
-    : sw(std::move(name), mac, numPorts) {
+    : sw(std::move(name), mac, numPorts), loopDetect(sw) {
   portSockets.reserve(numPorts);
   for (uint16_t pid = 1; pid <= numPorts; ++pid) {
     PortSocket ps;
@@ -169,16 +170,34 @@ SwitchSocketNode::~SwitchSocketNode() {
   }
 }
 
+void SwitchSocketNode::timerLoop() {
+  while (running.load(std::memory_order_relaxed)) {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t nowNs = static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ULL +
+                     static_cast<uint64_t>(ts.tv_nsec);
+
+    loopDetect.tick(nowNs);
+    drainAllPorts();
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
+
 void SwitchSocketNode::start() {
   if (running.exchange(true)) {
     return;
   }
   rxThread = std::thread(&SwitchSocketNode::rxLoop, this);
+  timerThread = std::thread(&SwitchSocketNode::timerLoop, this);
 }
 
 void SwitchSocketNode::stop() {
   if (!running.exchange(false)) {
     return;
+  }
+  if (timerThread.joinable()) {
+    timerThread.join();
   }
   if (rxThread.joinable()) {
     rxThread.join();
@@ -229,6 +248,7 @@ void SwitchSocketNode::disconnectPort(uint16_t portId) {
     fd = portSockets[portId - 1].fd;
     portSockets[portId - 1].peer.connected = false;
     portSockets[portId - 1].peer.udpPort = 0;
+    sw.getPort(portId).Disable();
   }
   if (oldPeer.connected) {
     sendControlPacket(fd, oldPeer, MAGIC_UNLK);
@@ -334,6 +354,7 @@ void SwitchSocketNode::rxLoop() {
         std::lock_guard<std::mutex> lock(peerMtx);
         portSockets[i].peer.connected = false;
         portSockets[i].peer.udpPort = 0;
+        sw.getPort(pid).Disable();
         printf("\n[%s] Port %u unlinked by peer %s:%u\n", sw.getName().c_str(),
                pid, ipStr, senderPort);
         continue;
@@ -373,13 +394,10 @@ void SwitchSocketNode::printInfo() const {
   printf("==================================================\n");
 }
 
-// ============================================================================
-// HostSocketNode
-// ============================================================================
-
 HostSocketNode::HostSocketNode(std::string name, MACAddress mac,
                                uint16_t listenUdpPort)
     : host(std::move(name), mac) {
+  printf("HostSocketNode::HostSocketNode() mac = %s\n", mac.toString().c_str());
   sockFd = createUdpSocket(listenUdpPort, localUdpPort);
 }
 

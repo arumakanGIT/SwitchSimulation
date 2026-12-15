@@ -227,9 +227,10 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
       auto key = std::make_pair(vlan, frame.src);
       auto it = macTable.find(key);
       if (it != macTable.end()) {
-        printf("switch::receiveFrame()::%lu, while learning mac address, the mac "
-               "address already exists in mac Table \n",
-               nowNs);
+        printf(
+            "switch::receiveFrame()::%lu, while learning mac address, the mac "
+            "address already exists in mac Table \n",
+            nowNs);
         if (it->second.portId != inPortId && !it->second.isStatic) {
           printf("switch::receiveFrame()::%lu, MAC Move. (mac address already "
                  "exists but port was changed\n",
@@ -258,16 +259,14 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
     return;
   }
 
-  // Broadcast to all (parallelized via ThreadPool)
   if (frame.isBroadcast() || (frame.dst.bytes[0] & 0x01) != 0) {
     printf("switch::receiveFrame()::%lu, frame dst was broadcast\n", nowNs);
     std::vector<std::future<void>> tasks;
     for (const auto &port : ports) {
       uint16_t pid = port.getId();
       if (pid != inPortId) {
-        tasks.push_back(txPool.enqueue([this, pid, frame, vlan]() {
-          egressProcess(pid, frame, vlan);
-        }));
+        tasks.push_back(txPool.enqueue(
+            [this, pid, frame, vlan]() { egressProcess(pid, frame, vlan); }));
       }
     }
     for (auto &t : tasks) {
@@ -295,18 +294,25 @@ void Switch::receiveFrame(uint16_t inPortId, ethFrame_t frame, uint64_t nowNs) {
       f.get();
     } else {
       printf("switch::receiveFrame()::%lu, switch don't know where is dst "
-             "port, so switch will broadcasr frame to all port \n",
+             "port, so switch will broadcast frame to all port \n",
              nowNs);
       std::vector<std::future<void>> tasks;
+
       for (const auto &port : ports) {
+        printf(">>>>>> flood to portId = %d\n", port.getId());
         uint16_t pid = port.getId();
         if (pid != inPortId) {
           tasks.push_back(txPool.enqueue([this, pid, frame, vlan]() {
+            printf("push broadcast frame to egressProcess of port\n");
             egressProcess(pid, frame, vlan);
           }));
         }
       }
+
+      printf("after for\n");
+
       for (auto &t : tasks) {
+        printf("t.get()\n");
         t.get();
       }
     }

@@ -62,6 +62,17 @@ public:
   bool isUp() const { return isEnable; }
 
   ForwardingState getForwardingState() const { return fw_state; }
+  static const char *forwardingStateStr(ForwardingState s) {
+    switch (s) {
+    case ForwardingState::BLOCKING:
+      return "BLOCKING";
+    case ForwardingState::LEARNING:
+      return "LEARNING";
+    case ForwardingState::FORWARDING:
+      return "FORWARDING";
+    }
+    return "UNKNOWN";
+  }
   std::optional<uint16_t> getLagId() const { return lagId; }
   uint16_t getId() const { return id; }
   MACAddress getMACAddress() const { return macAddress; }
